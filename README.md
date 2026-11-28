@@ -53,9 +53,9 @@ Dashboard Studio's own PDF/PNG export).
 - Splunk email settings configured (Settings → Server settings → Email) — reused
   for delivery.
 - Not for Splunk Cloud (can't import the internal exporter from an app there).
-- Splunk 10.0 to 10.6. CI fires both alert actions end to end on 10.0, 10.4.0
-  and 10.6.0 (see "End-to-end alert tests" below). 9.4 is not tested and not
-  claimed.
+- Splunk 10.4 and later. CI fires both alert actions end to end on 10.4 and
+  the newest 10.6 (see "End-to-end alert tests" below). For an older Splunk, use
+  the last release that supported it (1.1.4 was tested on 10.0, 10.4 and 10.6).
 
 ## Use (Phase 1)
 
