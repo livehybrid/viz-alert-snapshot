@@ -34,6 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.v.outputs.matrix }}
+      runners: ${{ steps.v.outputs.runners }}
     steps:
       - id: v
         uses: livehybrid/deploy-splunk-app-action/splunk-versions@v1
@@ -132,7 +133,9 @@ jobs:
     # Dependabot actors get no secrets/egress guarantees; the hermetic unit
     # suite and AppInspect still cover them.
     if: github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-24.04
+    # The runner per Splunk version comes from the shared list: 10.4's MongoDB
+    # KV store does not start on the ubuntu-24.04 kernel (SERVER-121912).
+    runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}
     strategy:
       fail-fast: false
       matrix:
@@ -170,6 +173,8 @@ jobs:
           app-dir: stage-app
           app-dir-mode: "777"
           wait-timeout: "420"
+          # The destinations and the config page live in the KV store.
+          kvstore: require
 
       - name: Trust the mock CA in Splunk's Python
         # The Telegram and Slack senders verify TLS with ssl.create_default_context().
@@ -220,7 +225,9 @@ jobs:
     name: e2e-playwright (config page in a real browser)
     needs: [package, splunk-versions]
     if: github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-24.04
+    # The runner per Splunk version comes from the shared list: 10.4's MongoDB
+    # KV store does not start on the ubuntu-24.04 kernel (SERVER-121912).
+    runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}
     strategy:
       fail-fast: false
       matrix:
@@ -255,6 +262,8 @@ jobs:
           app-dir: stage-app
           app-dir-mode: "777"
           wait-timeout: "420"
+          # The destinations and the config page live in the KV store.
+          kvstore: require
 
       - name: Run config page e2e
         uses: livehybrid/deploy-splunk-app-action/playwright@v1
