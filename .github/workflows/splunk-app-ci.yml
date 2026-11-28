@@ -208,6 +208,8 @@ jobs:
         with:
           services: splunk mock
           container: viz_alert_snapshot_splunk
+          # mongod.log: the KV store backs the destinations and config page.
+          files: /opt/splunk/var/log/splunk/splunkd.log /opt/splunk/var/log/splunk/mongod.log
           tail: "200"
 
       - name: Tear down
@@ -272,6 +274,8 @@ jobs:
         with:
           services: splunk
           container: viz_alert_snapshot_splunk
+          # mongod.log: the KV store backs the destinations and config page.
+          files: /opt/splunk/var/log/splunk/splunkd.log /opt/splunk/var/log/splunk/mongod.log
           tail: "200"
 
       - name: Tear down
