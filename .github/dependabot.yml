@@ -37,8 +37,3 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    ignore:
-      # Unit tests deliberately run on py3.9 (Splunk Cloud runtime parity
-      # for the alert action) and pytest >=9 requires py3.10.
-      - dependency-name: "pytest"
-        versions: [">=9.0.0"]

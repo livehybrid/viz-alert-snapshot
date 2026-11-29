@@ -53,6 +53,9 @@ Dashboard Studio's own PDF/PNG export).
 - Splunk email settings configured (Settings → Server settings → Email) — reused
   for delivery.
 - Not for Splunk Cloud (can't import the internal exporter from an app there).
+- Python 3.13: the alert actions and REST handlers declare
+  `python.required = 3.13`, which every supported Splunk ships. CI checks the
+  interpreter each alert action and REST handler process actually ran on.
 - Splunk 10.4 and later. CI fires both alert actions end to end on 10.4 and
   the newest 10.6 (see "End-to-end alert tests" below). For an older Splunk, use
   the last release that supported it (1.1.4 was tested on 10.0, 10.4 and 10.6).
