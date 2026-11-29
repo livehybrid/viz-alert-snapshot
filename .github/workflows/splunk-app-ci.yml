@@ -191,6 +191,27 @@ jobs:
           docker exec -u splunk "$C" /opt/splunk/bin/splunk cmd $py -c "import ssl,urllib.request;print('$py verified', urllib.request.urlopen('https://api.telegram.org/_trustcheck', context=ssl.create_default_context(), timeout=10).status, urllib.request.urlopen('https://slack.com/_trustcheck', context=ssl.create_default_context(), timeout=10).status)"
           curl -s -X DELETE http://127.0.0.1:18080/_deliveries
 
+      - name: Sample the app's processes
+        # splunkd logs no interpreter for alert actions or persistent REST
+        # handlers (the shared expected-python check only sees inputs), so
+        # record what the kernel runs: every 0.2 s, each process whose command
+        # line names this app's bin/ or the persistent appserver, with the
+        # binary it executes and whether it holds viz_alert_snapshot.log open.
+        # The [h] and [r] stop the sampler's own command line matching.
+        shell: bash
+        run: |
+          docker exec -u root viz_alert_snapshot_splunk sh -c '
+            while [ ! -e /tmp/vas-sampler.stop ]; do
+              for f in $(grep -l -a -E "viz-alert-snaps[h]ot/bin/|persistconn/appserve[r]\.py" /proc/[0-9]*/cmdline 2>/dev/null); do
+                d=${f%/cmdline}
+                exe=$(readlink "$d/exe" 2>/dev/null) || continue
+                held=$(ls -l "$d/fd" 2>/dev/null | grep -c "viz_alert_snapshot\.log")
+                printf "%s exe=%s holds_app_log=%s cmd=%s\n" "${d#/proc/}" "$exe" "$held" "$(tr "\0" " " < "$f")"
+              done
+              sleep 0.2
+            done' > runtime-procs.txt 2>&1 &
+          echo "sampler started"
+
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
@@ -204,6 +225,20 @@ jobs:
         run: |
           pip install pytest
           python -m pytest tests/integration -v -ra
+
+      - name: Alert actions and REST handlers ran on Python 3.13
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          PY: "3.13"
+        run: |
+          C=viz_alert_snapshot_splunk
+          docker exec -u root "$C" touch /tmp/vas-sampler.stop
+          sleep 1
+          want=$(docker exec "$C" readlink -f /opt/splunk/bin/python$PY)
+          echo "expected interpreter: $want"
+          sort -u runtime-procs.txt | grep -v "^$" | head -n 40 || true
+          python3 tests/integration/check_runtime_python.py runtime-procs.txt "$want"
 
       - name: Splunk logs on failure
         if: failure()
