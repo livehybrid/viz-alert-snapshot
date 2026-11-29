@@ -41,15 +41,15 @@ jobs:
 
   test:
     name: unit-tests
-    # Pinned: ubuntu-latest moved to 26.04, where setup-python has no 3.9
-    # (the unit tier runs 3.9 on purpose, see dependabot.yml).
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Setup Python
+        # The Python the alert actions and REST handlers run on in Splunk
+        # (python.required = 3.13 on every supported Splunk, 10.4+).
         uses: actions/setup-python@v7
         with:
-          python-version: "3.9"
+          python-version: "3.13"
       - name: Install test deps
         run: pip install -r requirements-dev.txt
       - name: Run pytest
@@ -57,7 +57,7 @@ jobs:
 
   package:
     needs: test
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -186,11 +186,9 @@ jobs:
         run: |
           C=viz_alert_snapshot_splunk
           docker exec -u root "$C" sh -c 'cat /opt/ci-certs/ca.pem >> /opt/splunk/openssl/cert.pem'
-          # Prove it from every bundled interpreter, with full verification.
-          for py in python3.9 python3.13; do
-            docker exec "$C" test -x /opt/splunk/bin/$py || continue
-            docker exec -u splunk "$C" /opt/splunk/bin/splunk cmd $py -c "import ssl,urllib.request;print('$py verified', urllib.request.urlopen('https://api.telegram.org/_trustcheck', context=ssl.create_default_context(), timeout=10).status, urllib.request.urlopen('https://slack.com/_trustcheck', context=ssl.create_default_context(), timeout=10).status)"
-          done
+          # Prove it from the interpreter the senders run on, with full verification.
+          py=python3.13
+          docker exec -u splunk "$C" /opt/splunk/bin/splunk cmd $py -c "import ssl,urllib.request;print('$py verified', urllib.request.urlopen('https://api.telegram.org/_trustcheck', context=ssl.create_default_context(), timeout=10).status, urllib.request.urlopen('https://slack.com/_trustcheck', context=ssl.create_default_context(), timeout=10).status)"
           curl -s -X DELETE http://127.0.0.1:18080/_deliveries
 
       - name: Setup Python
