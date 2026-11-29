@@ -197,10 +197,12 @@ jobs:
         # record what the kernel runs: every 0.2 s, each process whose command
         # line names this app's bin/ or the persistent appserver, with the
         # binary it executes and whether it holds viz_alert_snapshot.log open.
-        # The [h] and [r] stop the sampler's own command line matching.
+        # The [h] and [r] stop the sampler's own command line matching. It runs
+        # as splunk: reading another user's /proc/<pid>/exe and fd needs
+        # CAP_SYS_PTRACE, which root in the container does not have.
         shell: bash
         run: |
-          docker exec -u root viz_alert_snapshot_splunk sh -c '
+          docker exec -u splunk viz_alert_snapshot_splunk sh -c '
             while [ ! -e /tmp/vas-sampler.stop ]; do
               for f in $(grep -l -a -E "viz-alert-snaps[h]ot/bin/|persistconn/appserve[r]\.py" /proc/[0-9]*/cmdline 2>/dev/null); do
                 d=${f%/cmdline}
