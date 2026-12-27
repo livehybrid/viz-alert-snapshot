@@ -8,6 +8,7 @@ being sunset. Needs a bot token (xoxb-...) with files:write + the channel id.
 import json
 import urllib.request
 from . import _http
+from ._redact import error_text
 
 TYPE = 'slack'
 LABEL = 'Slack'
@@ -56,4 +57,4 @@ def send(dest, png_bytes, ctx):
         res = json.loads(text)
         return (True, 'sent') if res.get('ok') else (False, 'complete: %s' % res.get('error'))
     except Exception as e:
-        return False, 'slack error: %s' % e
+        return False, 'slack error: %s' % error_text(e)

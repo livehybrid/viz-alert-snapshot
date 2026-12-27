@@ -119,3 +119,123 @@ def test_webhook_non_2xx_is_failure(monkeypatch):
     monkeypatch.setattr(_http, "post_json", lambda *a, **k: (500, "boom"))
     ok, detail = webhook.send({"url": "https://x/y"}, b"P", {})
     assert ok is False and "http 500" in detail
+
+
+# --- secrets stay out of results, details and errors -------------------------
+
+WEBHOOK_SECRET_PATH = "T0ABCDEF/B0123456/pathSECRETvalue123"
+WEBHOOK_SECRET_QUERY = "querySECRETvalue456"
+WEBHOOK_URL = "https://hooks.example.test/services/%s?key=%s" % (WEBHOOK_SECRET_PATH, WEBHOOK_SECRET_QUERY)
+
+
+def _assert_clean(text):
+    assert "pathSECRETvalue123" not in text and WEBHOOK_SECRET_QUERY not in text
+    assert "T0ABCDEF" not in text
+
+
+def test_dispatch_webhook_target_is_redacted(monkeypatch):
+    monkeypatch.setattr(_http, "post_json", lambda *a, **k: (200, "ok"))
+    out = senders.dispatch([{"type": "webhook", "url": WEBHOOK_URL}], b"P", {})
+    assert out[0]["ok"] is True
+    _assert_clean(json.dumps(out))
+    # positive control: the host is still there, plus a stable hash to tell webhooks apart
+    assert out[0]["target"].startswith("https://hooks.example.test/")
+    again = senders.dispatch([{"type": "webhook", "url": WEBHOOK_URL}], b"P", {})
+    other = senders.dispatch([{"type": "webhook", "url": WEBHOOK_URL + "x"}], b"P", {})
+    assert again[0]["target"] == out[0]["target"] != other[0]["target"]
+
+
+def test_webhook_error_text_never_quotes_the_url(monkeypatch):
+    def boom(url, *a, **k):
+        raise ValueError("URL can't contain control characters. %r (found at least ' ')" % url)
+    monkeypatch.setattr(_http, "post_json", boom)
+    out = senders.dispatch([{"type": "webhook", "url": WEBHOOK_URL}], b"P", {})
+    assert out[0]["ok"] is False
+    _assert_clean(json.dumps(out))
+    assert "webhook error: ValueError" in out[0]["detail"]  # positive control: still informative
+
+
+def test_webhook_http_error_body_echoing_the_url_is_scrubbed(monkeypatch):
+    monkeypatch.setattr(_http, "post_json", lambda *a, **k: (404, "no such hook " + WEBHOOK_URL))
+    out = senders.dispatch([{"type": "webhook", "url": WEBHOOK_URL}], b"P", {})
+    _assert_clean(json.dumps(out))
+    assert "webhook http 404" in out[0]["detail"]
+
+
+def test_telegram_error_text_never_contains_the_bot_token(monkeypatch):
+    token = "123456789:AAEsecretTOKENvalue_xyz"
+
+    def boom(url, *a, **k):
+        raise ValueError("URL can't contain control characters. %r" % url[len("https://api.telegram.org"):])
+    monkeypatch.setattr(_http, "post_multipart", boom)
+    out = senders.dispatch([{"type": "telegram", "chat_id": "1"}], b"P",
+                           {"creds": {"telegram_bot_token": token}})
+    blob = json.dumps(out)
+    assert "AAEsecretTOKENvalue_xyz" not in blob and "123456789" not in blob
+    assert "telegram error: ValueError" in out[0]["detail"]
+
+
+def test_redact_url_forms():
+    from senders._redact import redact_url
+    r = redact_url("https://user:pw@hooks.example.test:8443/a/b?c=d")
+    assert r.startswith("https://hooks.example.test:8443/...#") and "pw" not in r and "/a/b" not in r
+    assert redact_url("not a url with SECRETtail").startswith("[webhook]#")
+    assert "SECRETtail" not in redact_url("not a url with SECRETtail")
+    assert redact_url("") == ""
+
+
+# --- truncation happens after scrubbing; InvalidURL quotes only the path ------
+
+def _prefixes(secret, n=8):
+    return [secret[i:i + n] for i in range(len(secret) - n + 1)]
+
+
+def test_webhook_response_echo_straddling_char_200_is_scrubbed(monkeypatch):
+    secret = "ECHOEDpathSECRETtokenABCDEF"
+    url = "https://hooks.example.test/services/%s?k=1" % secret
+    for body in ("a" * 190 + secret + " tail",                      # bare segment at ~190
+                 "a" * 190 + url + " tail"):                        # whole address at ~190
+        monkeypatch.setattr(_http, "post_json", lambda *a, _b=body, **k: (500, _b))
+        ok, detail = webhook.send({"url": url}, b"P", {})
+        assert ok is False and detail.startswith("webhook http 500: aaaa")  # positive control
+        assert len(detail) <= len("webhook http 500: ") + 200
+        assert secret not in detail
+        assert not [p for p in _prefixes(secret) if p in detail], detail
+
+
+def test_telegram_response_echo_straddling_char_200_is_scrubbed(monkeypatch):
+    token = "123456789:AAEstraddleTOKENvalue_xyz"
+    body = "b" * 185 + token + "/sendPhoto"
+    monkeypatch.setattr(_http, "post_multipart", lambda *a, **k: (200, body))
+    ok, detail = telegram.send({"chat_id": "1"}, b"P", {"creds": {"telegram_bot_token": token}})
+    assert ok is False and detail.startswith("telegram api: bbbb")  # positive control
+    assert not [p for p in _prefixes(token) if p in detail], detail
+
+
+def test_webhook_invalid_url_with_space_in_secret_path_is_not_quoted():
+    import http.client
+    secret = "SPACEDsecretPATHvalue"
+    # the real thing: the standard library's own InvalidURL, raised through the real _http
+    url = "https://hooks.example.test/hooks/%s x/tail?k=QUERYsecretVALUE1" % secret
+    out = senders.dispatch([{"type": "webhook", "url": url}], b"P", {})
+    blob = json.dumps(out)
+    assert out[0]["ok"] is False and out[0]["detail"] == "webhook error: InvalidURL", blob
+    assert secret not in blob and "QUERYsecretVALUE1" not in blob
+    assert not [p for p in _prefixes(secret) if p in blob], blob
+    # positive control: the stdlib really does quote the path, so the case is the real one
+    try:
+        raise http.client.InvalidURL("URL can't contain control characters. %r" % ("/hooks/%s x" % secret))
+    except http.client.InvalidURL as e:
+        assert secret in str(e)
+
+
+def test_webhook_other_error_quoting_only_the_path_is_scrubbed(monkeypatch):
+    secret = "PATHonlySECRETvalue99"
+    url = "https://hooks.example.test/hooks/%s" % secret
+
+    def boom(u, *a, **k):
+        raise ValueError("bad request line '/hooks/%s'" % secret)
+    monkeypatch.setattr(_http, "post_json", boom)
+    ok, detail = webhook.send({"url": url}, b"P", {})
+    assert detail.startswith("webhook error: ValueError")  # positive control
+    assert not [p for p in _prefixes(secret) if p in detail], detail
