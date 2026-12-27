@@ -36,6 +36,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.v.outputs.matrix }}
+      images: ${{ steps.v.outputs.images }}
       runners: ${{ steps.v.outputs.runners }}
       full: ${{ steps.f.outputs.full }}
     steps:
@@ -344,6 +345,67 @@ jobs:
         if: always()
         uses: livehybrid/deploy-splunk-app-action/splunk-docker/teardown@v1
 
+  # The latest GitHub release -> this build, on real Splunk: the saved alert
+  # configs (KV store), the encrypted channel tokens, a role's capability and a
+  # locally edited conf must survive. Starts from a Splunk with no Visual Alerts
+  # app and installs both tarballs with Splunk's own `splunk install app -update 1`
+  # (tests/upgrade/upgrade_from_release.py).
+  upgrade:
+    name: upgrade-from-release (stored settings survive)
+    needs: [package, splunk-versions]
+    if: github.actor != 'dependabot[bot]' && needs.splunk-versions.outputs.full == 'true'
+    runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        splunk: ${{ fromJSON(needs.splunk-versions.outputs.matrix) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Free runner disk
+        uses: livehybrid/deploy-splunk-app-action/splunk-docker/free-disk@v1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Download this build
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Download the latest release tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern 'viz-alert-snapshot-*.tar.gz' --dir release
+      - name: Start Splunk with no Visual Alerts app installed
+        env:
+          SPLUNK_IMAGE: splunk/splunk:${{ fromJSON(needs.splunk-versions.outputs.images)[matrix.splunk] }}
+        run: |
+          docker run -d --name vas_upgrade_splunk -p 8000:8000 -p 8089:8089 \
+            -e SPLUNK_START_ARGS=--accept-license \
+            -e SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com \
+            -e SPLUNK_PASSWORD='Changeme1!' \
+            "$SPLUNK_IMAGE"
+      - name: Upgrade test
+        env:
+          SPLUNK_MGMT_URL: https://127.0.0.1:8089
+          SPLUNK_PASSWORD: Changeme1!
+          CONTAINER: vas_upgrade_splunk
+        run: |
+          pip install pytest
+          export UPGRADE_FROM="$(ls release/viz-alert-snapshot-*.tar.gz | head -1)"
+          export NEW_BUILD="$(ls dist/viz-alert-snapshot-*.tar.gz | head -1)"
+          echo "release: $UPGRADE_FROM  build: $NEW_BUILD"
+          python -m pytest tests/upgrade/upgrade_from_release.py -v -ra -s
+      - name: Splunk logs on failure
+        if: failure()
+        run: |
+          docker logs --tail 200 vas_upgrade_splunk || true
+          docker exec vas_upgrade_splunk sh -c 'tail -n 80 /opt/splunk/var/log/splunk/splunkd.log; tail -n 40 /opt/splunk/var/log/splunk/viz_alert_snapshot.log; ls /opt/splunk/etc/apps/viz-alert-snapshot' || true
+      - name: Tear down
+        if: always()
+        run: docker rm -f vas_upgrade_splunk || true
+
   appinspect:
     name: quality-appinspect
     needs: [package, splunk-versions]
@@ -372,6 +434,7 @@ jobs:
       - appinspect
       - integration-test
       - e2e-playwright
+      - upgrade
     uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish.yml@v1
 
   publish-splunkbase:
