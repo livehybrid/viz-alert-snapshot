@@ -40,6 +40,8 @@ import urllib.request
 
 import pytest
 
+import release_skip
+
 APP = "viz-alert-snapshot"
 MGMT = (os.environ.get("SPLUNK_MGMT_URL") or "https://127.0.0.1:8089").rstrip("/")
 PW = os.environ.get("SPLUNK_PASSWORD") or "Changeme1!"
@@ -238,6 +240,7 @@ def _handler(method, path, **kw):
 
 @pytest.fixture(scope="module")
 def upgrade():
+    release_skip.skip_if_build_is_release()  # this build IS the latest release: nothing to upgrade from
     assert RELEASE and os.path.isfile(RELEASE), "set UPGRADE_FROM to the release tarball"
     assert NEW_BUILD and os.path.isfile(NEW_BUILD), "set NEW_BUILD to this build's tarball"
     out = {"release_version": _tar_version(RELEASE), "new_version": _tar_version(NEW_BUILD)}
