@@ -31,6 +31,6 @@ def send(dest, png_bytes, ctx):
             ok = json.loads(text).get('ok', False)
         except ValueError:
             pass
-        return (True, 'sent') if ok else (False, 'telegram api: %s' % scrub(text[:200], token))
+        return (True, 'sent') if ok else (False, 'telegram api: %s' % scrub(text, token, limit=200))
     except Exception as e:
         return False, 'telegram error: %s' % error_text(e, token, url)

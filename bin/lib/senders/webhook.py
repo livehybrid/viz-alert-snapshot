@@ -12,7 +12,7 @@ secrets to storage/passwords later (see docs).
 """
 import base64
 from . import _http
-from ._redact import scrub, error_text
+from ._redact import scrub, error_text, url_secrets
 
 TYPE = 'webhook'
 LABEL = 'Webhook'
@@ -44,6 +44,6 @@ def send(dest, png_bytes, ctx):
             })
         if 200 <= status < 300:
             return True, 'sent (%d)' % status
-        return False, 'webhook http %d: %s' % (status, scrub(text[:200], url))
+        return False, 'webhook http %d: %s' % (status, scrub(text, *url_secrets(url), limit=200))
     except Exception as e:
-        return False, 'webhook error: %s' % error_text(e, url)
+        return False, 'webhook error: %s' % error_text(e, *url_secrets(url))
