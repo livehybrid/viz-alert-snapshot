@@ -68,6 +68,7 @@ def _needle(text):
 
 
 def _search(spl, timeout=240):
+    spl = spl if spl.lstrip().startswith("|") else "search " + spl  # the REST API wants the command
     st, body = splunk("POST", "/services/search/jobs", form={
         "search": spl, "exec_mode": "oneshot", "output_mode": "json", "count": 0,
         "earliest_time": "-3h", "latest_time": "+1h"}, timeout=timeout)
