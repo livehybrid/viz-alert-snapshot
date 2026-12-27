@@ -205,7 +205,7 @@ def test_webhook_response_echo_straddling_char_200_is_scrubbed(monkeypatch):
 
 def test_telegram_response_echo_straddling_char_200_is_scrubbed(monkeypatch):
     token = "123456789:AAEstraddleTOKENvalue_xyz"
-    body = "b" * 192 + "bot" + token + "/sendPhoto"
+    body = "b" * 185 + token + "/sendPhoto"
     monkeypatch.setattr(_http, "post_multipart", lambda *a, **k: (200, body))
     ok, detail = telegram.send({"chat_id": "1"}, b"P", {"creds": {"telegram_bot_token": token}})
     assert ok is False and detail.startswith("telegram api: bbbb")  # positive control

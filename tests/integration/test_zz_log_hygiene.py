@@ -51,8 +51,12 @@ SECRETS = {
 _RUN = uuid.uuid4().hex
 WEBHOOK_PATH_SECRET = "PATHSECRET" + _RUN[:20]
 WEBHOOK_QUERY_SECRET = "QUERYSECRET" + _RUN[12:]
-WEBHOOK_SECRETS = {"WEBHOOK_PATH_SECRET": WEBHOOK_PATH_SECRET, "WEBHOOK_QUERY_SECRET": WEBHOOK_QUERY_SECRET}
+# A pasted address with a space in its path: http.client.InvalidURL quotes the path, not the address.
+WEBHOOK_SPACED_SECRET = "SPACEDSECRET" + _RUN[6:26]
+WEBHOOK_SECRETS = {"WEBHOOK_PATH_SECRET": WEBHOOK_PATH_SECRET, "WEBHOOK_QUERY_SECRET": WEBHOOK_QUERY_SECRET,
+                   "WEBHOOK_SPACED_SECRET": WEBHOOK_SPACED_SECRET}
 WEBHOOK_URL = f"http://{MOCK_IN_NET}:8080/hook/hygiene/{WEBHOOK_PATH_SECRET}?token={WEBHOOK_QUERY_SECRET}"
+WEBHOOK_SPACED_URL = f"http://{MOCK_IN_NET}:8080/hook/hygiene/{WEBHOOK_SPACED_SECRET} x/tail"
 # What the app may log instead: scheme and host, then "/..." and a short hash. Spelt out here, not
 # imported from the app, so the test does not agree with whatever the code does.
 WEBHOOK_REDACTED_PREFIX = f"http://{MOCK_IN_NET}:8080/...#"
@@ -151,11 +155,13 @@ def failed_deliveries(ready, webhook_deliveries):
         {"type": "telegram", "chat_id": f"-100{int(tag[:8], 16)}"},
         {"type": "slack", "channel": f"C{tag.upper()}"},
         {"type": "webhook", "url": WEBHOOK_URL},
+        {"type": "webhook", "url": WEBHOOK_SPACED_URL},
     ])
     rc, out = _docker("stop", MOCK_C)
     assert rc == 0, out
     try:
         webhook_deliveries["rest_failed"] = _testsend([{"type": "webhook", "url": WEBHOOK_URL}])
+        webhook_deliveries["rest_invalid_url"] = _testsend([{"type": "webhook", "url": WEBHOOK_SPACED_URL}])
         job = _fire_saved(name, 'sendalert render_and_notify param.subject="hygiene" param.message="hygiene"')
         assert int(job.get("resultCount", 0)) == 5, f"saved search returned {job.get('resultCount')} rows"
         deadline = time.time() + 120
@@ -202,6 +208,14 @@ def test_webhook_is_logged_by_host_only_on_success_and_failure(failed_deliveries
     assert seen > 0, "failed webhook delivery line with the redacted label never reached _internal"
 
 
+def test_invalid_url_error_is_logged_and_returned_without_the_path(failed_deliveries, webhook_deliveries):
+    # Positive controls: the InvalidURL failure really happened, in the log and in the REST answer.
+    assert _grep_count("webhook error: InvalidURL", LOG_DIR) > 0, "no InvalidURL line in the app log"
+    body = webhook_deliveries["rest_invalid_url"]
+    assert json.loads(body)["results"][0]["detail"] == "webhook error: InvalidURL", body[:300]
+    assert WEBHOOK_SPACED_SECRET not in body and WEBHOOK_SPACED_SECRET[:8 + 4] not in body
+
+
 def test_webhook_secret_is_in_no_rest_response(failed_deliveries, webhook_deliveries):
     for key, body in (("rest_ok", webhook_deliveries["rest_ok"]), ("rest_failed", webhook_deliveries["rest_failed"])):
         results = json.loads(body)["results"]
@@ -211,6 +225,8 @@ def test_webhook_secret_is_in_no_rest_response(failed_deliveries, webhook_delive
         assert results[0]["target"].startswith(WEBHOOK_REDACTED_PREFIX), f"{key}: {body[:300]}"
         for label, secret in WEBHOOK_SECRETS.items():
             assert secret not in body, f"{label} is in the {key} response"
+    for label, secret in WEBHOOK_SECRETS.items():
+        assert secret not in webhook_deliveries["rest_invalid_url"], f"{label} is in the rest_invalid_url response"
 
 
 def test_no_secret_is_in_the_internal_indexes(failed_deliveries):
