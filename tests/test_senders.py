@@ -119,3 +119,66 @@ def test_webhook_non_2xx_is_failure(monkeypatch):
     monkeypatch.setattr(_http, "post_json", lambda *a, **k: (500, "boom"))
     ok, detail = webhook.send({"url": "https://x/y"}, b"P", {})
     assert ok is False and "http 500" in detail
+
+
+# --- secrets stay out of results, details and errors -------------------------
+
+WEBHOOK_SECRET_PATH = "T0ABCDEF/B0123456/pathSECRETvalue123"
+WEBHOOK_SECRET_QUERY = "querySECRETvalue456"
+WEBHOOK_URL = "https://hooks.example.test/services/%s?key=%s" % (WEBHOOK_SECRET_PATH, WEBHOOK_SECRET_QUERY)
+
+
+def _assert_clean(text):
+    assert "pathSECRETvalue123" not in text and WEBHOOK_SECRET_QUERY not in text
+    assert "T0ABCDEF" not in text
+
+
+def test_dispatch_webhook_target_is_redacted(monkeypatch):
+    monkeypatch.setattr(_http, "post_json", lambda *a, **k: (200, "ok"))
+    out = senders.dispatch([{"type": "webhook", "url": WEBHOOK_URL}], b"P", {})
+    assert out[0]["ok"] is True
+    _assert_clean(json.dumps(out))
+    # positive control: the host is still there, plus a stable hash to tell webhooks apart
+    assert out[0]["target"].startswith("https://hooks.example.test/")
+    again = senders.dispatch([{"type": "webhook", "url": WEBHOOK_URL}], b"P", {})
+    other = senders.dispatch([{"type": "webhook", "url": WEBHOOK_URL + "x"}], b"P", {})
+    assert again[0]["target"] == out[0]["target"] != other[0]["target"]
+
+
+def test_webhook_error_text_never_quotes_the_url(monkeypatch):
+    def boom(url, *a, **k):
+        raise ValueError("URL can't contain control characters. %r (found at least ' ')" % url)
+    monkeypatch.setattr(_http, "post_json", boom)
+    out = senders.dispatch([{"type": "webhook", "url": WEBHOOK_URL}], b"P", {})
+    assert out[0]["ok"] is False
+    _assert_clean(json.dumps(out))
+    assert "webhook error: ValueError" in out[0]["detail"]  # positive control: still informative
+
+
+def test_webhook_http_error_body_echoing_the_url_is_scrubbed(monkeypatch):
+    monkeypatch.setattr(_http, "post_json", lambda *a, **k: (404, "no such hook " + WEBHOOK_URL))
+    out = senders.dispatch([{"type": "webhook", "url": WEBHOOK_URL}], b"P", {})
+    _assert_clean(json.dumps(out))
+    assert "webhook http 404" in out[0]["detail"]
+
+
+def test_telegram_error_text_never_contains_the_bot_token(monkeypatch):
+    token = "123456789:AAEsecretTOKENvalue_xyz"
+
+    def boom(url, *a, **k):
+        raise ValueError("URL can't contain control characters. %r" % url[len("https://api.telegram.org"):])
+    monkeypatch.setattr(_http, "post_multipart", boom)
+    out = senders.dispatch([{"type": "telegram", "chat_id": "1"}], b"P",
+                           {"creds": {"telegram_bot_token": token}})
+    blob = json.dumps(out)
+    assert "AAEsecretTOKENvalue_xyz" not in blob and "123456789" not in blob
+    assert "telegram error: ValueError" in out[0]["detail"]
+
+
+def test_redact_url_forms():
+    from senders._redact import redact_url
+    r = redact_url("https://user:pw@hooks.example.test:8443/a/b?c=d")
+    assert r.startswith("https://hooks.example.test:8443/...#") and "pw" not in r and "/a/b" not in r
+    assert redact_url("not a url with SECRETtail").startswith("[webhook]#")
+    assert "SECRETtail" not in redact_url("not a url with SECRETtail")
+    assert redact_url("") == ""

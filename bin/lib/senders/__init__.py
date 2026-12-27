@@ -6,6 +6,7 @@ Each sender module exposes: TYPE, LABEL, DEST_FIELDS, CRED_KEYS, send(dest, png,
 the matching sender for each and returns per-destination results.
 """
 from . import email_sender, telegram, slack, webhook
+from ._redact import redact_url
 
 _REGISTRY = {m.TYPE: m for m in (email_sender, telegram, slack, webhook)}
 
@@ -46,7 +47,9 @@ def dispatch(destinations, png_bytes, ctx):
             results.append({'type': t, 'ok': False, 'detail': 'unknown destination type'})
             continue
         ok, detail = mod.send(dest, png_bytes, ctx)
+        # The webhook URL may carry a secret: only a redacted label leaves this function.
+        url = dest.get('url')
         results.append({'type': t, 'ok': ok, 'detail': detail,
                         'target': dest.get('to') or dest.get('chat_id')
-                        or dest.get('channel') or dest.get('url')})
+                        or dest.get('channel') or (redact_url(url) if url else url)})
     return results

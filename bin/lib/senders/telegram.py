@@ -1,6 +1,7 @@
 """Telegram sender — Bot API sendPhoto (multipart upload of the PNG)."""
 import json
 from . import _http
+from ._redact import scrub, error_text
 
 TYPE = 'telegram'
 LABEL = 'Telegram'
@@ -30,6 +31,6 @@ def send(dest, png_bytes, ctx):
             ok = json.loads(text).get('ok', False)
         except ValueError:
             pass
-        return (True, 'sent') if ok else (False, 'telegram api: %s' % text[:200])
+        return (True, 'sent') if ok else (False, 'telegram api: %s' % scrub(text[:200], token))
     except Exception as e:
-        return False, 'telegram error: %s' % e
+        return False, 'telegram error: %s' % error_text(e, token, url)
