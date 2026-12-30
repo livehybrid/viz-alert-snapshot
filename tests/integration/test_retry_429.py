@@ -11,8 +11,6 @@ request with the status it answered and when it arrived) and the files and index
 splunkd writes, never the app's report of what it did. Both webhook URLs carry a
 secret in their path, which must not reach a log, an index or a job's files.
 
-Tests marked xfail(strict) describe retries the senders do not do yet (see the PR);
-they turn the run red once retries exist, so the marker comes off with the fix.
 
 Sorts after test_sendalert_e2e.py (its `ready` fixture saved the email settings and
 tokens) and before test_zz_log_hygiene.py, which stops the mock.
@@ -33,7 +31,6 @@ from test_zz_log_hygiene import _hits, _wait_count
 
 pytestmark = pytest.mark.skipif(not MGMT, reason="SPLUNK_MGMT_URL not set, live tier skipped")
 
-NO_RETRY_YET = pytest.mark.xfail(strict=True, reason="the senders do not retry a 429 yet")
 SPLUNK_C = "viz_alert_snapshot_splunk"
 LOG_DIR = "/opt/splunk/var/log/splunk"
 DIRS = [LOG_DIR, "/opt/splunk/var/run/splunk/dispatch"]
@@ -108,12 +105,10 @@ def test_an_always_limited_webhook_gives_up_after_bounded_attempts(fired):
     assert not _gaps(recs) or sum(_gaps(recs)) < 15, _gaps(recs)
 
 
-@NO_RETRY_YET
 def test_a_rate_limited_webhook_is_retried_and_delivered(fired):
     assert _statuses(fired["limited"]) == [429, 429, 200], _statuses(fired["limited"])
 
 
-@NO_RETRY_YET
 def test_retries_wait_at_least_the_retry_after(fired):
     gaps = _gaps(fired["limited"])
     assert len(gaps) == 2 and all(g >= 0.9 for g in gaps), gaps

@@ -13,9 +13,8 @@ Slack with a Retry-After header, Telegram with parameters.retry_after in the bod
     without the secret the URL carries;
   - never retry a request the upstream refused for good (400, 500).
 
-Tests marked xfail(strict) describe the retry behaviour the senders do not have yet
-(see the PR): they fail today, and turn the run red once retries exist, so the
-marker has to come off with the fix.
+The limits (3 attempts, 5 s a wait, 8 s in all) are bin/lib/senders/_http.py's; the
+tests hold the behaviour, not the constants, except where a bound is the point.
 """
 from __future__ import annotations
 
@@ -29,7 +28,6 @@ import pytest
 
 from senders import _http, webhook
 
-NO_RETRY_YET = pytest.mark.xfail(strict=True, reason="the senders do not retry a 429 or 503 yet")
 SECRET = "RETRYPATHSECRET7f3a91c2d4e5b6"
 
 
@@ -124,9 +122,8 @@ def test_a_successful_send_is_one_request(server):
     assert len(srv.seen) == 1
 
 
-# ---------------------------------------------------------------- retries (do not exist yet)
+# ---------------------------------------------------------------- retries
 
-@NO_RETRY_YET
 def test_429_is_retried_until_it_succeeds(server):
     srv, base = server
     srv.script = [LIMITED, LIMITED, OK]
@@ -134,7 +131,6 @@ def test_429_is_retried_until_it_succeeds(server):
     assert status == 200 and len(srv.seen) == 3
 
 
-@NO_RETRY_YET
 def test_retry_after_header_is_waited(server):
     srv, base = server
     srv.script = [(429, {"Retry-After": "1"}, {"ok": False}), OK]
@@ -142,7 +138,6 @@ def test_retry_after_header_is_waited(server):
     assert len(srv.seen) == 2 and _gaps(srv.seen)[0] >= 0.9, _gaps(srv.seen)
 
 
-@NO_RETRY_YET
 def test_telegram_retry_after_in_the_body_is_waited(server):
     srv, base = server
     srv.script = [(429, {}, {"ok": False, "error_code": 429, "description": "Too Many Requests: retry after 1",
@@ -151,14 +146,12 @@ def test_telegram_retry_after_in_the_body_is_waited(server):
     assert len(srv.seen) == 2 and _gaps(srv.seen)[0] >= 0.9, _gaps(srv.seen)
 
 
-@NO_RETRY_YET
 def test_503_is_retried(server):
     srv, base = server
     srv.script = [(503, {"Retry-After": "0"}, {"ok": False}), OK]
     assert _http.post_json(base + "/hook", {"a": 1})[0] == 200 and len(srv.seen) == 2
 
 
-@NO_RETRY_YET
 def test_without_retry_after_the_sender_still_backs_off(server):
     srv, base = server
     srv.script = [(429, {}, {"ok": False}), OK]
@@ -166,7 +159,6 @@ def test_without_retry_after_the_sender_still_backs_off(server):
     assert len(srv.seen) == 2 and _gaps(srv.seen)[0] >= 0.5, _gaps(srv.seen)
 
 
-@NO_RETRY_YET
 def test_a_webhook_limited_twice_is_delivered(server):
     srv, base = server
     srv.script = [LIMITED, LIMITED, OK]

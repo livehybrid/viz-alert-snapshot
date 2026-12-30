@@ -20,8 +20,7 @@ _API = 'https://slack.com/api/'
 
 def _get(url, token, timeout=30):
     req = urllib.request.Request(url, headers={'Authorization': 'Bearer %s' % token})
-    with urllib.request.urlopen(req, context=_http._ctx(), timeout=timeout) as r:
-        return json.loads(r.read().decode('utf-8', 'replace'))
+    return json.loads(_http.open_request(req, timeout)[1])
 
 
 def send(dest, png_bytes, ctx):
@@ -45,8 +44,7 @@ def send(dest, png_bytes, ctx):
 
         # 2) PUT the bytes to the returned URL
         req = urllib.request.Request(upload_url, data=png_bytes, method='POST')
-        with urllib.request.urlopen(req, context=_http._ctx(), timeout=60) as r:
-            r.read()
+        _http.open_request(req, 60)
 
         # 3) complete the upload, sharing into the channel
         status, text = _http.post_json(
