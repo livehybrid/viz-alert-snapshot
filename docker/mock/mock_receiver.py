@@ -12,6 +12,11 @@ Control API (host port 18080):
   GET    /_deliveries   every recorded request or message, bodies base64-encoded
   DELETE /_deliveries   forget everything
 
+Rate limiting, for the retry tests: a request to /hook/r429/<n>/<retry_after>/...
+answers 429 for the first <n> requests to that exact path ("always": every
+time), with a Retry-After header of <retry_after> seconds ("-": no header),
+and 200 after that. Each record carries the status the mock answered.
+
 Nothing here interprets the payloads; the tests decode them independently.
 """
 import base64
@@ -27,6 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 _LOCK = threading.Lock()
 _RECORDS = []
+_HITS = {}
 
 
 def _record(**kw):
@@ -41,9 +47,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("http %s %s\n" % (self.command, self.path.split("?")[0]))
 
-    def _send(self, code, obj):
+    def _send(self, code, obj, headers=None):
         raw = json.dumps(obj).encode()
         self.send_response(code)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
@@ -61,12 +69,23 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "DELETE":
                 with _LOCK:
                     _RECORDS.clear()
+                    _HITS.clear()
                 return self._send(200, {"ok": True})
             with _LOCK:
                 return self._send(200, list(_RECORDS))
+        status, retry_after = 200, None
+        if path.startswith("/hook/r429/"):
+            parts = path.split("?")[0].split("/")  # ['', 'hook', 'r429', n, retry_after, ...]
+            with _LOCK:
+                _HITS[path] = hit = _HITS.get(path, 0) + 1
+            if len(parts) > 4 and (parts[3] == "always" or (parts[3].isdigit() and hit <= int(parts[3]))):
+                status, retry_after = 429, parts[4]
         _record(channel="http", host=host, method=self.command, path=path,
                 headers={k.lower(): v for k, v in self.headers.items()},
-                body_b64=base64.b64encode(body).decode())
+                body_b64=base64.b64encode(body).decode(), status=status)
+        if status == 429:
+            return self._send(429, {"ok": False, "error": "rate_limited"},
+                              {} if retry_after == "-" else {"Retry-After": retry_after})
         if host == "slack.com" and "files.getUploadURLExternal" in path:
             fid = "F" + uuid.uuid4().hex[:10].upper()
             return self._send(200, {"ok": True, "file_id": fid,
