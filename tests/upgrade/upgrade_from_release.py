@@ -300,7 +300,8 @@ def _deliveries(subject):
     """What the receiver got for one firing, picked by its subject (only that firing used it)."""
     recs = _mock_records()
     telegram = [(r, parts) for r, parts in ((r, _parse_multipart(r)) for r in recs
-                                            if r.get("host") == "api.telegram.org")
+                                            if r.get("host") == "api.telegram.org" and r.get("method") == "POST"
+                                            and r.get("path", "").endswith("/sendPhoto"))
                 if subject in (parts.get("caption") or b"").decode("utf-8", "replace")]
     complete = [r for r in recs if r.get("host") == "slack.com" and "completeUploadExternal" in r.get("path", "")
                 and subject in base64.b64decode(r["body_b64"]).decode("utf-8", "replace")]
