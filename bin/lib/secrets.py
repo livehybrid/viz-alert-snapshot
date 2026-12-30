@@ -8,7 +8,7 @@ import json
 from urllib.parse import quote
 
 APP = 'viz-alert-snapshot'
-REALM = 'viz_alert_channel'
+REALM = 'viz_alert_channel_v2'  # MUTANT: realm renamed, no migration
 
 _BASE = '/servicesNS/nobody/%s/storage/passwords' % APP
 
