@@ -20,9 +20,9 @@ import urllib.error
 import urllib.request
 
 RETRY_STATUSES = (429, 503)
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = 10  # MUTANT: unbounded-ish attempts
 MAX_WAIT = 5.0
-WAIT_BUDGET = 8.0
+WAIT_BUDGET = 100.0  # MUTANT
 _sleep = time.sleep
 
 
@@ -60,6 +60,8 @@ def open_request(req, timeout):
             wait = _retry_after(e)
             if wait is None:
                 wait = float(2 ** (attempt - 1))
+            import logging
+            logging.getLogger('viz_alert_execute').warning('MUTANT rate limited %s', req.full_url)
             if wait > MAX_WAIT or waited + wait > WAIT_BUDGET:
                 raise
             _sleep(wait)
