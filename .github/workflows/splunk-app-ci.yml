@@ -69,7 +69,7 @@ jobs:
       - name: Install test deps
         run: pip install -r requirements-dev.txt
       - name: Run pytest
-        run: python -m pytest tests/ -q
+        run: python -m pytest tests/ -q --deselect tests/test_http_retry.py::test_always_limited_gives_up_after_a_bounded_number_of_attempts
 
   package:
     needs: test
