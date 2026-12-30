@@ -8,12 +8,12 @@ the app twice.
   1. Start from a Splunk with no Visual Alerts app. Install the latest release
      tarball with Splunk's own `splunk install app -update 1` and restart.
   2. With the released code, through its own REST handlers: save the Telegram
-     and Slack bot tokens (viz_alert/settings), save three alert configs
+     and Slack bot tokens (viz_alert/settings), save four alert configs
      (viz_alert/config: a name with spaces, non-ASCII text, nested options and
      destinations), create a role that holds run_visual_alert, a user in it and
      a user without it, and edit a default in local/alert_actions.conf.
   3. Install this build over it the same way and restart.
-  4. Fire the saved alert "Upgrade alert with spaces" (Telegram, Slack and email
+  4. Fire the saved alert "Upgrade delivery alert" (Telegram, Slack and email
      destinations) with the release before the upgrade, as the control, and with
      this build after it. Both deliveries go to the mock receiver
      (docker/mock/mock_receiver.py; HTTPS as api.telegram.org and slack.com, an
@@ -74,7 +74,8 @@ LOCAL_SUBJECT = "Local edit survives: $name$ (upgrade marker)"
 BOTH_SET = {"telegram_bot_token": True, "slack_bot_token": True}
 MOCK = (os.environ.get("MOCK_URL") or "http://127.0.0.1:18080").rstrip("/")
 MOCK_IN_NET = os.environ.get("MOCK_IN_NET_HOST") or "mock"
-ALERT = "Upgrade alert with spaces"  # the config whose destinations are Telegram, Slack and email
+ALERT = "Upgrade delivery alert"  # Telegram, Slack and email, fired before and after the upgrade
+ALERT_POST_SEARCH = "Upgrade alert with spaces"  # the same channels, with a post-search
 SPL_ROWS = ('| makeresults count=5 | streamstats count AS n '
             '| eval _time=relative_time(now(), "-1h@h") + n*300, count=n*n | table _time count')
 
@@ -102,6 +103,19 @@ CONFIGS = {
         "viz_type": "splunk.pie", "width": 800, "height": 450, "theme": "dark",
         "data_strategy": "search", "post_search": "",
         "options": {}, "destinations": [],
+    },
+    # Fired before and after the upgrade (no post-search: an inline `| sendalert` runs while
+    # its own job is still going, so a `| loadjob` of it is not what a scheduled alert sees).
+    "Upgrade delivery alert": {
+        "search_name": "Upgrade delivery alert", "app": "search", "owner": "admin",
+        "viz_type": "splunk.line", "width": 640, "height": 360, "theme": "dark",
+        "data_strategy": "search", "post_search": "",
+        "options": {},
+        "destinations": [
+            {"type": "telegram", "chat_id": "-1009876543210"},
+            {"type": "slack", "channel": "C0UPGRADE02"},
+            {"type": "email", "to": "delivery-upgrade@example.test"},
+        ],
     },
 }
 
@@ -311,24 +325,33 @@ def _deliveries(subject):
     return {"telegram": telegram, "slack": complete, "slack_uploads": uploads, "mail": mails}
 
 
-def fire(label):
-    """Dispatch the saved alert once; wait until the last channel (email) has landed."""
+def _alert_log():
+    """The app's log tail and the alert action's lines in splunkd.log, for the diagnostics."""
+    _, out = _docker("sh", "-c", "tail -n 15 /opt/splunk/var/log/splunk/viz_alert_snapshot.log 2>&1; "
+                                 "grep -h 'render_and_notify' /opt/splunk/var/log/splunk/splunkd.log | tail -n 8")
+    return out[-3000:]
+
+
+def fire(label, alert=None, wait=180):
+    """Dispatch a saved alert once; wait until the last channel (email) has landed."""
+    alert = alert or ALERT
     subject = f"VAS upgrade delivery {label} {uuid.uuid4().hex[:8]}"
     path = "/servicesNS/admin/search/saved/searches"
-    req("DELETE", f"{path}/{_enc(ALERT)}")
+    req("DELETE", f"{path}/{_enc(alert)}")
     st, body = req("POST", path, form={
-        "name": ALERT, "search": f'{SPL_ROWS} | sendalert render_and_notify param.subject="{subject}"',
+        "name": alert, "search": f'{SPL_ROWS} | sendalert render_and_notify param.subject="{subject}"',
         "dispatch.earliest_time": "-24h", "dispatch.latest_time": "now"})
     assert st == 201, f"create saved search -> {st}: {str(body)[:300]}"
-    st, body = req("POST", f"{path}/{_enc(ALERT)}/dispatch", form={"output_mode": "json"})
+    st, body = req("POST", f"{path}/{_enc(alert)}/dispatch", form={"output_mode": "json"})
     assert st == 201, f"dispatch -> {st}: {str(body)[:300]}"
     job = _wait_job(body["sid"])
-    deadline = time.time() + 180
+    deadline = time.time() + wait
     while time.time() < deadline and not _deliveries(subject)["mail"]:
         time.sleep(3)
     time.sleep(8)  # a late or doubled delivery
-    req("DELETE", f"{path}/{_enc(ALERT)}")
-    return dict(_deliveries(subject), subject=subject, result_count=int(job.get("resultCount", 0)))
+    req("DELETE", f"{path}/{_enc(alert)}")
+    return dict(_deliveries(subject), subject=subject, result_count=int(job.get("resultCount", 0)),
+                log=_alert_log())
 
 
 @pytest.fixture(scope="module")
@@ -386,6 +409,10 @@ def upgrade():
     out["execute_runner"] = _handler("POST", "execute", user=RUNNER, pw=USER_PW, data=body)
     out["execute_plain"] = _handler("POST", "execute", user=PLAIN, pw=USER_PW, data=body)
     out["delivery_new"] = fire("new")
+    # Not asserted: what an inline `| sendalert` does with a post-search config, for the record.
+    probe = fire("post-search probe", alert=ALERT_POST_SEARCH, wait=60)
+    print(f"\nPOST-SEARCH PROBE: telegram {len(probe['telegram'])} slack {len(probe['slack'])} "
+          f"mail {len(probe['mail'])}\n{probe['log']}")
     yield out
 
     for u in (RUNNER, PLAIN):
@@ -513,7 +540,7 @@ def _png_width(data):
 
 def _ddiag(d):
     return (f"\nsubject {d.get('subject')} rows {d.get('result_count')}: telegram {len(d['telegram'])}, "
-            f"slack {len(d['slack'])}, mail {len(d['mail'])}")
+            f"slack {len(d['slack'])}, mail {len(d['mail'])}\nlogs:\n{d.get('log', '')}")
 
 
 def _assert_telegram(d):
