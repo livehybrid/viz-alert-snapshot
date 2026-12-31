@@ -347,7 +347,8 @@ jobs:
 
   # The latest GitHub release -> this build, on real Splunk: the saved alert
   # configs (KV store), the encrypted channel tokens, a role's capability and a
-  # locally edited conf must survive. Starts from a Splunk with no Visual Alerts
+  # locally edited conf must survive, and a saved alert must still deliver to
+  # Telegram, Slack and email (the mock receiver) with the tokens the release stored. Starts from a Splunk with no Visual Alerts
   # app and installs both tarballs with Splunk's own `splunk install app -update 1`
   # (tests/upgrade/upgrade_from_release.py).
   upgrade:
@@ -377,11 +378,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download --repo "$GITHUB_REPOSITORY" --pattern 'viz-alert-snapshot-*.tar.gz' --dir release
-      - name: Start Splunk with no Visual Alerts app installed
+      - name: Generate mock receiver certificates
+        run: docker/mock/gen_certs.sh
+      - name: Start the mock receiver, and Splunk with no Visual Alerts app installed
+        # The same receiver as the integration tier (docker/docker-compose.yml): HTTPS
+        # under the names api.telegram.org and slack.com, an SMTP sink, and the control
+        # API on 18080. The test makes Splunk's Python trust the throwaway CA.
         env:
           SPLUNK_IMAGE: splunk/splunk:${{ fromJSON(needs.splunk-versions.outputs.images)[matrix.splunk] }}
         run: |
-          docker run -d --name vas_upgrade_splunk -p 8000:8000 -p 8089:8089 \
+          docker network create vas_upgrade_net
+          docker run -d --name vas_upgrade_mock --network vas_upgrade_net \
+            --network-alias mock --network-alias api.telegram.org --network-alias slack.com \
+            -p 18080:8080 -v "$PWD/docker/mock:/mock:ro" \
+            -e MOCK_TLS_CERT=/mock/certs/server.pem -e MOCK_TLS_KEY=/mock/certs/server.key \
+            python:3.12-slim python -u /mock/mock_receiver.py
+          docker run -d --name vas_upgrade_splunk --network vas_upgrade_net -p 8000:8000 -p 8089:8089 \
+            -v "$PWD/docker/mock/certs:/opt/ci-certs:ro" \
             -e SPLUNK_START_ARGS=--accept-license \
             -e SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com \
             -e SPLUNK_PASSWORD='Changeme1!' \
@@ -402,9 +415,12 @@ jobs:
         run: |
           docker logs --tail 200 vas_upgrade_splunk || true
           docker exec vas_upgrade_splunk sh -c 'tail -n 80 /opt/splunk/var/log/splunk/splunkd.log; tail -n 40 /opt/splunk/var/log/splunk/viz_alert_snapshot.log; ls /opt/splunk/etc/apps/viz-alert-snapshot' || true
+          docker logs --tail 60 vas_upgrade_mock || true
       - name: Tear down
         if: always()
-        run: docker rm -f vas_upgrade_splunk || true
+        run: |
+          docker rm -f vas_upgrade_splunk vas_upgrade_mock || true
+          docker network rm vas_upgrade_net || true
 
   appinspect:
     name: quality-appinspect
